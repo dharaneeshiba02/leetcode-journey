@@ -735,7 +735,7 @@ fn generate_story_explanation(
                 content: &prompt,
             },
         ],
-        max_tokens: 1024,
+        max_tokens: 4096,
         temperature: 0.5,
     };
 
@@ -985,7 +985,7 @@ fn run() -> Result<(), String> {
     let config = Config::from_env()?;
     let agent = ureq::AgentBuilder::new()
         .timeout_connect(Duration::from_secs(15))
-        .timeout_read(Duration::from_secs(60))
+        .timeout_read(Duration::from_secs(90))
         .timeout_write(Duration::from_secs(30))
         .build();
 
