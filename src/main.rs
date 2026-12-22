@@ -9,7 +9,7 @@ use std::time::Duration;
 
 const LEETCODE_GRAPHQL_URL: &str = "https://leetcode.com/graphql";
 const NVIDIA_CHAT_URL: &str = "https://integrate.api.nvidia.com/v1/chat/completions";
-const DEFAULT_NVIDIA_MODEL: &str = "meta/llama-3.1-70b-instruct";
+const DEFAULT_NVIDIA_MODEL: &str = "minimaxai/minimax-m3.1-flash";
 const RECENT_SUBMISSIONS_LIMIT: i32 = 20;
 const SOLUTIONS_DIR: &str = "solutions";
 const DEFAULT_TOPIC: &str = "Uncategorized";
