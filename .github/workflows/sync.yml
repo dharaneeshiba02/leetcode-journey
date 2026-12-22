@@ -2,7 +2,7 @@ name: Sync LeetCode
 
 on:
   schedule:
-    - cron: "0 18 * * *" # Daily at 11:30 PM IST
+    - cron: "0 12 * * *" # Daily at 5:30 PM IST (Asia/Kolkata)
   workflow_dispatch:
 
 permissions:

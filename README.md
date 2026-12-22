@@ -1,6 +1,6 @@
 # leetcode-journey
 
-A self-contained, scheduled LeetCode-to-GitHub sync pipeline written in pure Rust (`lc_sync`). Every day at 11:30 PM IST (`0 18 * * *` UTC), GitHub Actions fetches your latest 20 accepted LeetCode submissions, saves the raw code to `solutions/<titleSlug>.<ext>`, generates a short storytelling explanation with a 2-line complexity recap via NVIDIA's API in `solutions/<titleSlug>.md`, and commits any new files.
+A self-contained, scheduled LeetCode-to-GitHub sync pipeline written in pure Rust (`lc_sync`). Every day at 5:30 PM IST (`0 12 * * *` UTC, Asia/Kolkata), GitHub Actions fetches your latest 20 accepted LeetCode submissions, saves the raw code to `solutions/<titleSlug>.<ext>`, generates a short storytelling explanation with a 2-line complexity recap via NVIDIA's API in `solutions/<titleSlug>.md`, and commits any new files.
 
 ## Setup
 
@@ -30,4 +30,4 @@ Open [`.github/workflows/sync.yml`](.github/workflows/sync.yml) and replace the 
 2. Select **Sync LeetCode** in the left sidebar.
 3. Click **Run workflow** → **Run workflow** to trigger an immediate sync.
 
-After that, the workflow will run automatically every day at 11:30 PM IST.
+After that, the workflow will run automatically every day at 5:30 PM IST (Asia/Kolkata).
