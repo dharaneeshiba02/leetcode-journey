@@ -1,0 +1,46 @@
+name: Sync LeetCode
+
+on:
+  schedule:
+    - cron: "0 18 * * *" # Daily at 11:30 PM IST
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  sync:
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Install Rust toolchain
+        uses: dtolnay/rust-toolchain@stable
+
+      - name: Cache Cargo registry and target directory
+        uses: Swatinem/rust-cache@v2
+
+      - name: Run lc_sync
+        env:
+          LEETCODE_SESSION: ${{ secrets.LEETCODE_SESSION }}
+          LEETCODE_CSRF: ${{ secrets.LEETCODE_CSRF }}
+          NVIDIA_API_KEY: ${{ secrets.NVIDIA_API_KEY }}
+        run: cargo run --release
+
+      - name: Commit and push solutions
+        run: |
+          if [ -d solutions ]; then
+            git config user.name "REPLACE_WITH_GITHUB_USERNAME"
+            git config user.email "REPLACE_WITH_GITHUB_EMAIL"
+            git add solutions/
+            if ! git diff --cached --quiet; then
+              git commit -m "chore: sync LeetCode solutions"
+              git push
+            else
+              echo "No new LeetCode solutions to commit."
+            fi
+          else
+            echo "No solutions/ directory found; nothing to commit."
+          fi
