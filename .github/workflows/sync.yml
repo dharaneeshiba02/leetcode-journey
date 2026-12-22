@@ -32,8 +32,8 @@ jobs:
       - name: Commit and push solutions
         run: |
           if [ -d solutions ]; then
-            git config user.name "REPLACE_WITH_GITHUB_USERNAME"
-            git config user.email "REPLACE_WITH_GITHUB_EMAIL"
+            git config user.name "dharaneeshiba02"
+            git config user.email "dharaneeshiba@gmail.com"
             git add solutions/
             if ! git diff --cached --quiet; then
               git commit -m "chore: sync LeetCode solutions"
