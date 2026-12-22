@@ -9,7 +9,8 @@ use std::time::Duration;
 
 const LEETCODE_GRAPHQL_URL: &str = "https://leetcode.com/graphql";
 const NVIDIA_CHAT_URL: &str = "https://integrate.api.nvidia.com/v1/chat/completions";
-const DEFAULT_NVIDIA_MODEL: &str = "minimaxai/minimax-m3.1-flash";
+const DEFAULT_NVIDIA_MODEL: &str = "nvidia/nemotron-3.5-lightning-30b-a3b";
+const MAX_CONSECUTIVE_NVIDIA_FAILURES: usize = 3;
 const RECENT_SUBMISSIONS_LIMIT: i32 = 20;
 const SOLUTIONS_DIR: &str = "solutions";
 const DEFAULT_TOPIC: &str = "Uncategorized";
@@ -858,6 +859,7 @@ fn process_submission(
     config: &Config,
     sub: &RecentSubmission,
     solutions_dir: &Path,
+    nvidia_failures: &mut usize,
 ) -> Result<bool, String> {
     if !is_safe_slug(&sub.title_slug) {
         return Err(format!(
@@ -934,19 +936,34 @@ fn process_submission(
         return Ok(true);
     }
 
+    if *nvidia_failures >= MAX_CONSECUTIVE_NVIDIA_FAILURES {
+        return Err(format!(
+            "Skipping NVIDIA explanation for {title} after {MAX_CONSECUTIVE_NVIDIA_FAILURES} consecutive failures."
+        ));
+    }
+
     let sections = split_question_sections(
         question.content.as_deref(),
         question.example_testcases.as_deref(),
     );
 
-    let explanation = generate_story_explanation(
+    let explanation = match generate_story_explanation(
         agent,
         config,
         title,
         &sections.question,
         &sub.lang,
         code.trim_end(),
-    )?;
+    ) {
+        Ok(text) => {
+            *nvidia_failures = 0;
+            text
+        }
+        Err(err) => {
+            *nvidia_failures += 1;
+            return Err(err);
+        }
+    };
 
     let markdown = format_markdown(
         title,
@@ -992,13 +1009,14 @@ fn run() -> Result<(), String> {
     let mut synced = 0usize;
     let mut skipped = 0usize;
     let mut errors = 0usize;
+    let mut nvidia_failures = 0usize;
 
     for sub in &submissions {
         if !seen_slugs.insert(sub.title_slug.clone()) {
             continue;
         }
 
-        match process_submission(&agent, &config, sub, solutions_dir) {
+        match process_submission(&agent, &config, sub, solutions_dir, &mut nvidia_failures) {
             Ok(true) => synced += 1,
             Ok(false) => skipped += 1,
             Err(err) => {
