@@ -30,10 +30,12 @@ jobs:
         run: cargo run --release
 
       - name: Commit and push solutions
+        env:
+          USER_EMAIL: ${{ secrets.USER_EMAIL }}
         run: |
           if [ -d solutions ]; then
             git config user.name "dharaneeshiba02"
-            git config user.email "dharaneeshiba@gmail.com"
+            git config user.email "$USER_EMAIL"
             git add solutions/
             if ! git diff --cached --quiet; then
               git commit -m "chore: sync LeetCode solutions"

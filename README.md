@@ -13,6 +13,7 @@ Go to **Settings → Secrets and variables → Actions → New repository secret
 | `LEETCODE_SESSION` | Log in to `leetcode.com`, open browser DevTools → **Application → Cookies → `https://leetcode.com`**, and copy `LEETCODE_SESSION`. |
 | `LEETCODE_CSRF` | From the same cookies list, copy `csrftoken`. |
 | `NVIDIA_API_KEY` | Create an API key at [build.nvidia.com](https://build.nvidia.com/). |
+| `USER_EMAIL` | Your verified GitHub email or noreply address (`<id>+<username>@users.noreply.github.com`) used as the git commit author email. |
 
 Optionally, you can set the `NVIDIA_MODEL` environment variable locally (defaults to `nvidia/nemotron-3.5-bolt-e4b`).
 
