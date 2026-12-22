@@ -9,9 +9,11 @@ use std::time::Duration;
 
 const LEETCODE_GRAPHQL_URL: &str = "https://leetcode.com/graphql";
 const NVIDIA_CHAT_URL: &str = "https://integrate.api.nvidia.com/v1/chat/completions";
-const DEFAULT_NVIDIA_MODEL: &str = "nvidia/nemotron-3.5-bolt-e4b";
+const DEFAULT_NVIDIA_MODEL: &str = "meta/llama-3.1-70b-instruct";
 const RECENT_SUBMISSIONS_LIMIT: i32 = 20;
 const SOLUTIONS_DIR: &str = "solutions";
+const DEFAULT_TOPIC: &str = "Uncategorized";
+const WAGURI_SYSTEM_PROMPT: &str = "You are Kaoruko Waguri explaining a LeetCode algorithm like a warm, gentle, comforting story. Keep your tone sweet, earnest, encouraging, and softly expressive—never overly dramatic or technical until the very end. Explain the algorithm step-by-step using a cozy everyday analogy (like baking, sharing treats, walking home, or sorting keepsakes), with a clear happy ending. Use only the kitty emoji (🐱) and normal heart emoji (❤️) sparingly—do NOT use any other emojis. Finish with a clean 2-line Time & Space complexity recap.";
 
 struct Config {
     leetcode_session: String,
@@ -98,6 +100,33 @@ struct SubmissionDetails {
     code: Option<String>,
 }
 
+#[derive(Deserialize)]
+struct QuestionData {
+    question: Option<QuestionDetails>,
+}
+
+#[derive(Deserialize)]
+struct QuestionDetails {
+    title: Option<String>,
+    difficulty: Option<String>,
+    content: Option<String>,
+    #[serde(rename = "exampleTestcases")]
+    example_testcases: Option<String>,
+    #[serde(rename = "topicTags")]
+    topic_tags: Option<Vec<TopicTag>>,
+}
+
+#[derive(Deserialize)]
+struct TopicTag {
+    name: String,
+}
+
+struct QuestionSections {
+    question: String,
+    constraints: String,
+    examples: String,
+}
+
 #[derive(Serialize)]
 struct ChatRequest<'a> {
     model: &'a str,
@@ -141,20 +170,6 @@ fn lang_to_extension(lang: &str) -> &'static str {
     }
 }
 
-fn lang_to_fence(lang: &str) -> &str {
-    match lang.trim().to_ascii_lowercase().as_str() {
-        "python3" | "python" => "python",
-        "cpp" => "cpp",
-        "c" => "c",
-        "java" => "java",
-        "javascript" => "javascript",
-        "typescript" => "typescript",
-        "rust" => "rust",
-        "go" => "go",
-        _ => "text",
-    }
-}
-
 fn is_safe_slug(slug: &str) -> bool {
     !slug.is_empty()
         && !slug.contains('/')
@@ -163,6 +178,28 @@ fn is_safe_slug(slug: &str) -> bool {
         && slug
             .chars()
             .all(|c| c.is_ascii_alphanumeric() || c == '-' || c == '_')
+}
+
+fn sanitize_topic_folder(raw: &str) -> String {
+    let mut out = String::new();
+    let mut last_was_space = false;
+
+    for ch in raw.trim().chars() {
+        if ch.is_alphanumeric() || ch == '-' {
+            out.push(ch);
+            last_was_space = false;
+        } else if ch.is_whitespace() && !out.is_empty() && !last_was_space {
+            out.push(' ');
+            last_was_space = true;
+        }
+    }
+
+    let cleaned = out.trim().to_string();
+    if cleaned.is_empty() {
+        DEFAULT_TOPIC.to_string()
+    } else {
+        cleaned
+    }
 }
 
 fn leetcode_graphql<T: for<'de> Deserialize<'de>>(
@@ -331,16 +368,358 @@ fn fetch_submission_code(
         .ok_or_else(|| format!("Empty source code returned for submission ID {submission_id}"))
 }
 
+fn fetch_question_details(
+    agent: &ureq::Agent,
+    config: &Config,
+    title_slug: &str,
+) -> Result<QuestionDetails, String> {
+    const QUERY: &str = r#"
+        query questionData($titleSlug: String!) {
+          question(titleSlug: $titleSlug) {
+            title
+            difficulty
+            content
+            exampleTestcases
+            topicTags {
+              name
+            }
+          }
+        }
+    "#;
+
+    let data: QuestionData = leetcode_graphql(
+        agent,
+        config,
+        QUERY,
+        json!({ "titleSlug": title_slug }),
+        &format!("question({title_slug})"),
+    )?;
+
+    data.question
+        .ok_or_else(|| format!("LeetCode returned no question details for '{title_slug}'"))
+}
+
+fn decode_html_entities(input: &str) -> String {
+    let mut out = String::with_capacity(input.len());
+    let mut rest = input;
+
+    while let Some(amp_idx) = rest.find('&') {
+        out.push_str(&rest[..amp_idx]);
+        let after_amp = &rest[amp_idx + 1..];
+
+        if let Some(semi_idx) = after_amp.find(';') {
+            let entity = &after_amp[..semi_idx];
+            if entity.len() <= 12 && !entity.contains(' ') && !entity.contains('&') {
+                if let Some(decoded) = decode_single_entity(entity) {
+                    out.push_str(&decoded);
+                    rest = &after_amp[semi_idx + 1..];
+                    continue;
+                }
+            }
+        }
+
+        out.push('&');
+        rest = after_amp;
+    }
+
+    out.push_str(rest);
+    out
+}
+
+fn decode_single_entity(entity: &str) -> Option<String> {
+    let named = match entity {
+        "nbsp" => " ",
+        "lt" => "<",
+        "gt" => ">",
+        "amp" => "&",
+        "quot" => "\"",
+        "apos" => "'",
+        "le" => "<=",
+        "ge" => ">=",
+        "ne" => "!=",
+        "times" => "×",
+        "divide" => "÷",
+        "minus" => "-",
+        "plusmn" => "±",
+        "ndash" => "–",
+        "mdash" => "—",
+        "hellip" => "...",
+        "lsquo" | "rsquo" | "prime" => "'",
+        "ldquo" | "rdquo" | "Prime" => "\"",
+        "rarr" => "->",
+        "larr" => "<-",
+        "harr" => "<->",
+        "bull" => "•",
+        "deg" => "°",
+        "infin" => "∞",
+        "sup2" => "²",
+        "sup3" => "³",
+        _ => "",
+    };
+
+    if !named.is_empty() {
+        return Some(named.to_string());
+    }
+
+    if let Some(hex) = entity
+        .strip_prefix("#x")
+        .or_else(|| entity.strip_prefix("#X"))
+    {
+        if let Ok(code) = u32::from_str_radix(hex, 16) {
+            if let Some(ch) = char::from_u32(code) {
+                return Some(ch.to_string());
+            }
+        }
+    } else if let Some(dec) = entity.strip_prefix('#') {
+        if let Ok(code) = dec.parse::<u32>() {
+            if let Some(ch) = char::from_u32(code) {
+                return Some(ch.to_string());
+            }
+        }
+    }
+
+    None
+}
+
+fn html_to_plain_text(html: &str) -> String {
+    let mut out = String::with_capacity(html.len());
+    let bytes = html.as_bytes();
+    let mut i = 0;
+    let mut in_pre = false;
+    let mut skip_tag: Option<&str> = None;
+
+    while i < bytes.len() {
+        if bytes[i] == b'<' {
+            let next_is_tag = i + 1 < bytes.len()
+                && (bytes[i + 1].is_ascii_alphabetic()
+                    || bytes[i + 1] == b'/'
+                    || bytes[i + 1] == b'!'
+                    || bytes[i + 1] == b'?');
+
+            if next_is_tag {
+                if let Some(rel_end) = html[i + 1..].find('>') {
+                    let raw_tag = html[i + 1..i + 1 + rel_end].trim();
+                    let is_closing = raw_tag.starts_with('/');
+                    let name_part = if is_closing {
+                        raw_tag[1..].trim_start()
+                    } else {
+                        raw_tag
+                    };
+                    let tag_name = name_part
+                        .split(|c: char| c.is_whitespace() || c == '/')
+                        .next()
+                        .unwrap_or("")
+                        .to_ascii_lowercase();
+
+                    i += rel_end + 2;
+
+                    if let Some(active_skip) = skip_tag {
+                        if is_closing && tag_name == active_skip {
+                            skip_tag = None;
+                        }
+                        continue;
+                    }
+
+                    if !is_closing && (tag_name == "script" || tag_name == "style") {
+                        skip_tag = Some(if tag_name == "script" {
+                            "script"
+                        } else {
+                            "style"
+                        });
+                        continue;
+                    }
+
+                    match tag_name.as_str() {
+                        "br" => out.push('\n'),
+                        "li" if !is_closing => {
+                            if !out.ends_with('\n') && !out.is_empty() {
+                                out.push('\n');
+                            }
+                            out.push_str("- ");
+                        }
+                        "li" if is_closing => out.push('\n'),
+                        "sup" if !is_closing => out.push('^'),
+                        "sub" if !is_closing => out.push('_'),
+                        "code" if !in_pre => out.push('`'),
+                        "pre" => {
+                            in_pre = !is_closing;
+                            out.push('\n');
+                        }
+                        "p" | "div" | "ul" | "ol" | "blockquote" | "tr" | "h1" | "h2" | "h3"
+                        | "h4" | "h5" | "h6" => {
+                            out.push('\n');
+                        }
+                        _ => {}
+                    }
+                    continue;
+                }
+            }
+        }
+
+        if skip_tag.is_some() {
+            let ch = html[i..].chars().next().unwrap();
+            i += ch.len_utf8();
+            continue;
+        }
+
+        let ch = html[i..].chars().next().unwrap();
+        out.push(ch);
+        i += ch.len_utf8();
+    }
+
+    let decoded = decode_html_entities(&out)
+        .replace("\r\n", "\n")
+        .replace('\r', "\n")
+        .replace('\u{00a0}', " ");
+
+    normalize_blank_lines(&decoded)
+}
+
+fn normalize_blank_lines(text: &str) -> String {
+    let mut lines = Vec::new();
+    let mut prev_blank = true;
+
+    for raw_line in text.lines() {
+        let trimmed_end = raw_line.trim_end();
+        let normalized = if trimmed_end.trim().is_empty() {
+            ""
+        } else {
+            trimmed_end.trim_start_matches('\t')
+        };
+
+        if normalized.is_empty() {
+            if !prev_blank {
+                lines.push(String::new());
+                prev_blank = true;
+            }
+        } else {
+            lines.push(normalized.to_string());
+            prev_blank = false;
+        }
+    }
+
+    while lines.last().map(|l| l.is_empty()).unwrap_or(false) {
+        lines.pop();
+    }
+
+    lines.join("\n")
+}
+
+fn is_example_header(line: &str) -> bool {
+    let lower = line.trim().to_ascii_lowercase();
+    if let Some(rest) = lower.strip_prefix("example") {
+        let rest = rest.trim_start();
+        let digit_count = rest.chars().take_while(|c| c.is_ascii_digit()).count();
+        if digit_count > 0 {
+            let after_digits = rest[digit_count..].trim_start();
+            return after_digits.is_empty() || after_digits.starts_with(':');
+        }
+    }
+    false
+}
+
+fn is_constraints_header(line: &str) -> bool {
+    let lower = line.trim().to_ascii_lowercase();
+    lower == "constraints:" || lower == "constraints"
+}
+
+fn trim_joined_lines(lines: &[&str]) -> String {
+    let mut start = 0;
+    let mut end = lines.len();
+
+    while start < end && lines[start].trim().is_empty() {
+        start += 1;
+    }
+    while end > start && lines[end - 1].trim().is_empty() {
+        end -= 1;
+    }
+
+    normalize_blank_lines(&lines[start..end].join("\n"))
+}
+
+fn split_question_sections(
+    content_html: Option<&str>,
+    example_testcases: Option<&str>,
+) -> QuestionSections {
+    let cleaned = content_html.map(html_to_plain_text).unwrap_or_default();
+
+    let fallback_examples = example_testcases
+        .map(|s| s.trim())
+        .filter(|s| !s.is_empty())
+        .map(|s| format!("```text\n{s}\n```"));
+
+    if cleaned.is_empty() {
+        let unavailable = "Problem statement unavailable from LeetCode API.".to_string();
+        return QuestionSections {
+            question: unavailable.clone(),
+            constraints: unavailable.clone(),
+            examples: fallback_examples.unwrap_or(unavailable),
+        };
+    }
+
+    let lines: Vec<&str> = cleaned.lines().collect();
+    let example_idx = lines.iter().position(|line| is_example_header(line));
+    let constraints_idx = lines.iter().position(|line| is_constraints_header(line));
+
+    let (parsed_q, parsed_ex, parsed_c) = match (example_idx, constraints_idx) {
+        (Some(ex), Some(co)) if ex < co => (
+            trim_joined_lines(&lines[..ex]),
+            trim_joined_lines(&lines[ex..co]),
+            trim_joined_lines(&lines[co + 1..]),
+        ),
+        (Some(ex), None) => (
+            trim_joined_lines(&lines[..ex]),
+            trim_joined_lines(&lines[ex..]),
+            String::new(),
+        ),
+        (None, Some(co)) => (
+            trim_joined_lines(&lines[..co]),
+            String::new(),
+            trim_joined_lines(&lines[co + 1..]),
+        ),
+        _ => (cleaned.clone(), String::new(), String::new()),
+    };
+
+    let question = if parsed_q.is_empty() {
+        cleaned.clone()
+    } else {
+        parsed_q
+    };
+
+    let examples = if !parsed_ex.is_empty() {
+        parsed_ex
+    } else if let Some(fb) = fallback_examples {
+        fb
+    } else {
+        cleaned.clone()
+    };
+
+    let constraints = if parsed_c.is_empty() {
+        cleaned
+    } else {
+        parsed_c
+    };
+
+    QuestionSections {
+        question,
+        constraints,
+        examples,
+    }
+}
+
 fn generate_story_explanation(
     agent: &ureq::Agent,
     config: &Config,
     title: &str,
+    question_text: &str,
     lang: &str,
     code: &str,
 ) -> Result<String, String> {
     let prompt = format!(
-        "Problem: \"{title}\" ({lang})\n\n\
-         Solution code:\n```{lang}\n{code}\n```"
+        "Problem: \"{title}\"\n\n\
+         Question:\n{question_text}\n\n\
+         Language: {lang}\n\n\
+         Accepted Solution Code:\n```{lang}\n{code}\n```"
     );
 
     let payload = ChatRequest {
@@ -348,11 +727,7 @@ fn generate_story_explanation(
         messages: [
             ChatMessage {
                 role: "system",
-                content: "You are Kaoruko Waguri explaining a LeetCode algorithm like a warm, gentle, comforting story.\n\
-Keep your tone sweet, earnest, encouraging, and softly expressive—never overly dramatic or technical until the very end.\n\
-Explain the algorithm step-by-step using a cozy everyday analogy (like baking, sharing treats, walking home, or sorting keepsakes), with a clear happy ending.\n\
-Use only the kitty emoji (🐱) and normal heart emoji (❤️) sparingly—do NOT use any other emojis.\n\
-Finish with a clean 2-line Time & Space complexity recap.",
+                content: WAGURI_SYSTEM_PROMPT,
             },
             ChatMessage {
                 role: "user",
@@ -372,10 +747,16 @@ Finish with a clean 2-line Time & Space complexity recap.",
         .set("Content-Type", "application/json")
         .send_json(&payload);
 
-    let body = match response {
-        Ok(resp) => resp
-            .into_string()
-            .map_err(|e| format!("Failed reading NVIDIA API response: {e}"))?,
+    let (status_code, body) = match response {
+        Ok(resp) => {
+            let status = resp.status();
+            let text = resp.into_string().map_err(|e| {
+                let msg = format!("Failed reading NVIDIA API HTTP {status} response body: {e}");
+                eprintln!("{msg}");
+                msg
+            })?;
+            (status, text)
+        }
         Err(ureq::Error::Status(code, resp)) => {
             let detail = resp.into_string().unwrap_or_default();
             let hint = match code {
@@ -385,22 +766,28 @@ Finish with a clean 2-line Time & Space complexity recap.",
                 429 => " (NVIDIA API rate limit reached)",
                 _ => "",
             };
-            return Err(format!(
+            let msg = format!(
                 "NVIDIA API HTTP {code}{hint} using model '{}': {}",
                 config.nvidia_model,
-                truncate(&detail, 300)
-            ));
+                truncate(&detail, 2000)
+            );
+            eprintln!("{msg}");
+            return Err(msg);
         }
         Err(ureq::Error::Transport(err)) => {
-            return Err(format!("Network error calling NVIDIA API: {err}"));
+            let msg = format!("Network error calling NVIDIA API: {err}");
+            eprintln!("{msg}");
+            return Err(msg);
         }
     };
 
     let parsed: ChatResponse = serde_json::from_str(&body).map_err(|e| {
-        format!(
-            "Failed parsing NVIDIA API JSON: {e} (body: {})",
-            truncate(&body, 300)
-        )
+        let msg = format!(
+            "Failed parsing NVIDIA API JSON (HTTP {status_code}): {e} (body: {})",
+            truncate(&body, 2000)
+        );
+        eprintln!("{msg}");
+        msg
     })?;
 
     parsed
@@ -416,21 +803,42 @@ Finish with a clean 2-line Time & Space complexity recap.",
         .and_then(|m| m.content)
         .map(|s| s.trim().to_string())
         .filter(|s| !s.is_empty())
-        .ok_or_else(|| "NVIDIA API returned an empty completion".to_string())
+        .ok_or_else(|| {
+            let msg = format!(
+                "NVIDIA API returned empty content (HTTP {status_code}, model '{}'): {}",
+                config.nvidia_model,
+                truncate(&body, 2000)
+            );
+            eprintln!("{msg}");
+            msg
+        })
 }
 
-fn format_markdown(title: &str, slug: &str, lang: &str, story: &str, code: &str) -> String {
-    let fence_lang = lang_to_fence(lang);
+fn format_markdown(
+    title: &str,
+    difficulty: &str,
+    topic: &str,
+    lang: &str,
+    sections: &QuestionSections,
+    code: &str,
+    explanation: &str,
+) -> String {
     format!(
         "# {title}\n\n\
-         **Problem:** [{title}](https://leetcode.com/problems/{slug}/)  \n\
-         **Language:** `{lang}`\n\n\
-         ## Story Explanation\n\n\
-         {story}\n\n\
-         ## Solution\n\n\
-         ```{fence_lang}\n\
+         **Difficulty:** {difficulty} | **Topic:** {topic} | **Language:** {lang}\n\n\
+         ## Question\n\n\
+         {}\n\n\
+         ## Constraints\n\n\
+         {}\n\n\
+         ## Examples\n\n\
+         {}\n\n\
+         ## My Answer\n\n\
+         ```{lang}\n\
          {code}\n\
-         ```\n"
+         ```\n\n\
+         ## My Answer Explanation\n\n\
+         {explanation}\n",
+        sections.question, sections.constraints, sections.examples
     )
 }
 
@@ -458,17 +866,41 @@ fn process_submission(
         ));
     }
 
+    let question = fetch_question_details(agent, config, &sub.title_slug)?;
+    let title = question
+        .title
+        .as_deref()
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .unwrap_or(&sub.title);
+    let difficulty = question
+        .difficulty
+        .as_deref()
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .unwrap_or("Unknown");
+    let raw_topic = question
+        .topic_tags
+        .as_ref()
+        .and_then(|tags| tags.first())
+        .map(|tag| tag.name.as_str())
+        .unwrap_or(DEFAULT_TOPIC);
+    let primary_topic = sanitize_topic_folder(raw_topic);
+
+    let topic_dir = solutions_dir.join(&primary_topic);
+    fs::create_dir_all(&topic_dir)
+        .map_err(|e| format!("Failed creating '{}': {e}", topic_dir.display()))?;
+
     let ext = lang_to_extension(&sub.lang);
-    let code_path: PathBuf = solutions_dir.join(format!("{}.{ext}", sub.title_slug));
-    let md_path: PathBuf = solutions_dir.join(format!("{}.md", sub.title_slug));
+    let code_path: PathBuf = topic_dir.join(format!("{}.{ext}", sub.title_slug));
+    let md_path: PathBuf = topic_dir.join(format!("{}.md", sub.title_slug));
 
     let code_exists = code_path.exists();
     let md_exists = md_path.exists();
 
     if code_exists && md_exists {
         println!(
-            "SKIP  {} ({}) — both {} and {} already exist.",
-            sub.title,
+            "SKIP  {title} ({}) — both {} and {} already exist.",
             sub.title_slug,
             code_path.display(),
             md_path.display()
@@ -489,23 +921,45 @@ fn process_submission(
         let fetched = fetch_submission_code(agent, config, submission_id)?;
         fs::write(&code_path, &fetched)
             .map_err(|e| format!("Failed writing {}: {e}", code_path.display()))?;
-        println!("SAVE  {} -> {}", sub.title, code_path.display());
+        println!("SAVE  {title} -> {}", code_path.display());
         fetched
     };
 
-    if !md_exists {
-        let story = generate_story_explanation(agent, config, &sub.title, &sub.lang, &code)?;
-        let markdown = format_markdown(
-            &sub.title,
-            &sub.title_slug,
-            &sub.lang,
-            &story,
-            code.trim_end(),
+    if md_exists {
+        println!(
+            "SKIP  {title} ({}) — {} already exists.",
+            sub.title_slug,
+            md_path.display()
         );
-        fs::write(&md_path, markdown)
-            .map_err(|e| format!("Failed writing {}: {e}", md_path.display()))?;
-        println!("WRITE {} -> {}", sub.title, md_path.display());
+        return Ok(true);
     }
+
+    let sections = split_question_sections(
+        question.content.as_deref(),
+        question.example_testcases.as_deref(),
+    );
+
+    let explanation = generate_story_explanation(
+        agent,
+        config,
+        title,
+        &sections.question,
+        &sub.lang,
+        code.trim_end(),
+    )?;
+
+    let markdown = format_markdown(
+        title,
+        difficulty,
+        &primary_topic,
+        &sub.lang,
+        &sections,
+        code.trim_end(),
+        &explanation,
+    );
+    fs::write(&md_path, markdown)
+        .map_err(|e| format!("Failed writing {}: {e}", md_path.display()))?;
+    println!("WRITE {title} -> {}", md_path.display());
 
     Ok(true)
 }
