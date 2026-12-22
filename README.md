@@ -1,33 +1,66 @@
-# leetcode-journey
+<div align="center">
 
-A self-contained, scheduled LeetCode-to-GitHub sync pipeline written in pure Rust (`lc_sync`). Every day at 5:30 PM IST (`0 12 * * *` UTC, Asia/Kolkata), GitHub Actions fetches your latest 20 accepted LeetCode submissions, saves the raw code to `solutions/<titleSlug>.<ext>`, generates a short storytelling explanation with a 2-line complexity recap via NVIDIA's API in `solutions/<titleSlug>.md`, and commits any new files.
+# 🐱 leetcode-journey ❤️
 
-## Setup
+**An automated LeetCode → GitHub archive built in Rust, turning every accepted submission into a cozy story.**
 
-### 1. Add GitHub Repository Secrets
+[![Sync LeetCode](https://github.com/dharaneeshiba02/leetcode-journey/actions/workflows/sync.yml/badge.svg)](https://github.com/dharaneeshiba02/leetcode-journey/actions/workflows/sync.yml)
+![Rust](https://img.shields.io/badge/Built%20with-Rust-000000?style=flat&logo=rust&logoColor=white)
+![GitHub Actions](https://img.shields.io/badge/Automated%20by-GitHub%20Actions-2088FF?style=flat&logo=github-actions&logoColor=white)
+![NVIDIA API](https://img.shields.io/badge/Storyteller-NVIDIA%20API-76B900?style=flat&logo=nvidia&logoColor=white)
 
-Go to **Settings → Secrets and variables → Actions → New repository secret** and add:
+*No background scripts. No browser extensions. Just clean code, daily automation, and warm algorithm stories.* 🐱
 
-| Secret | Where to get it |
-| --- | --- |
-| `LEETCODE_SESSION` | Log in to `leetcode.com`, open browser DevTools → **Application → Cookies → `https://leetcode.com`**, and copy `LEETCODE_SESSION`. |
-| `LEETCODE_CSRF` | From the same cookies list, copy `csrftoken`. |
-| `NVIDIA_API_KEY` | Create an API key at [build.nvidia.com](https://build.nvidia.com/). |
-| `USER_EMAIL` | Your verified GitHub email or noreply address (`<id>+<username>@users.noreply.github.com`) used as the git commit author email. |
+</div>
 
-Optionally, you can set the `NVIDIA_MODEL` environment variable locally (defaults to `nvidia/nemotron-3.5-bolt-e4b`).
+---
 
-### 2. Set Your Git Author Details
+> *"Even the trickiest problem feels a little gentler when you turn it into a story you can walk through one step at a time."* ❤️
 
-Open [`.github/workflows/sync.yml`](.github/workflows/sync.yml) and replace the placeholders so synced commits count toward your GitHub contribution graph:
+## ✨ What This Repo Does
 
-- `REPLACE_WITH_GITHUB_USERNAME` → your GitHub username
-- `REPLACE_WITH_GITHUB_EMAIL` → your verified GitHub email (or your `<id>+<username>@users.noreply.github.com` noreply address)
+Every day at **11:30 PM IST** (`0 18 * * *` UTC)—or anytime on demand—a GitHub Actions workflow runs a custom **Rust** binary (`lc_sync`) that:
 
-### 3. Run the Workflow Manually
+1. **Fetches** newly accepted submissions directly from LeetCode's GraphQL API.
+2. **Saves** the clean raw solution file inside `solutions/`.
+3. **Writes** a companion Markdown guide in **Kaoruko Waguri's** warm, comforting storyteller voice—complete with an everyday analogy, a happy ending, and a 2-line Time & Space complexity recap.
+4. **Commits & pushes** everything back to `main` automatically.
 
-1. Open the **Actions** tab in your GitHub repository.
-2. Select **Sync LeetCode** in the left sidebar.
-3. Click **Run workflow** → **Run workflow** to trigger an immediate sync.
+---
 
-After that, the workflow will run automatically every day at 5:30 PM IST (Asia/Kolkata).
+## 📂 Repository Structure
+
+| Path | Purpose |
+| :--- | :--- |
+| `.github/workflows/sync.yml` | Scheduled daily cron + manual `workflow_dispatch` runner |
+| `src/main.rs` | Rust sync engine (`lc_sync`) & NVIDIA storyteller client |
+| `solutions/` | Auto-archived code files (`<slug>.<ext>`) and Waguri stories (`<slug>.md`) |
+| `Cargo.toml` / `Cargo.lock` | Rust dependencies and locked build versions |
+| `README.md` | Project overview & setup guide |
+
+---
+
+## ⚙️ Quick Setup (Fork / Self-Use)
+
+<details>
+<summary><b>Click to expand setup steps</b></summary>
+
+1. **Fork or clone** this repository.
+2. Go to **Settings → Secrets and variables → Actions → Secrets** and add:
+   - `LEETCODE_SESSION` — Your LeetCode session cookie
+   - `LEETCODE_CSRF` — Your LeetCode `csrftoken` cookie
+   - `NVIDIA_API_KEY` — Your NVIDIA Build (`nvapi-...`) API key
+3. Update `git config user.name` and `git config user.email` inside `.github/workflows/sync.yml` so automated commits match your GitHub account.
+4. Open the **Actions** tab, pick **Sync LeetCode**, and click **Run workflow** for your first sync.
+
+> **Security note:** Never commit cookies or API keys into source files—always keep them inside GitHub Actions **Secrets**.
+
+</details>
+
+---
+
+<div align="center">
+
+Made with **Rust**, curiosity, and a lot of patience 🐱❤️
+
+</div>
