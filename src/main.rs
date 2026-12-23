@@ -170,20 +170,6 @@ struct ChatResponseMessage {
     content: Option<String>,
 }
 
-fn lang_to_extension(lang: &str) -> &'static str {
-    match lang.trim().to_ascii_lowercase().as_str() {
-        "python3" | "python" => "py",
-        "cpp" => "cpp",
-        "c" => "c",
-        "java" => "java",
-        "javascript" => "js",
-        "typescript" => "ts",
-        "rust" => "rs",
-        "go" => "go",
-        _ => "txt",
-    }
-}
-
 fn is_safe_slug(slug: &str) -> bool {
     !slug.is_empty()
         && !slug.contains('/')
@@ -950,47 +936,15 @@ fn process_submission(
     fs::create_dir_all(&topic_dir)
         .map_err(|e| format!("Failed creating '{}': {e}", topic_dir.display()))?;
 
-    let ext = lang_to_extension(&sub.lang);
-    let code_path: PathBuf = topic_dir.join(format!("{}.{ext}", sub.title_slug));
     let md_path: PathBuf = topic_dir.join(format!("{}.md", sub.title_slug));
 
-    let code_exists = code_path.exists();
-    let md_exists = md_path.exists();
-
-    if code_exists && md_exists {
-        println!(
-            "SKIP  {title} ({}) — both {} and {} already exist.",
-            sub.title_slug,
-            code_path.display(),
-            md_path.display()
-        );
-        return Ok(false);
-    }
-
-    let code = if code_exists {
-        fs::read_to_string(&code_path)
-            .map_err(|e| format!("Failed reading existing {}: {e}", code_path.display()))?
-    } else {
-        let submission_id: i64 = sub.id.parse().map_err(|e| {
-            format!(
-                "Invalid numeric submission ID '{}' for {}: {e}",
-                sub.id, sub.title_slug
-            )
-        })?;
-        let fetched = fetch_submission_code(agent, config, submission_id)?;
-        fs::write(&code_path, &fetched)
-            .map_err(|e| format!("Failed writing {}: {e}", code_path.display()))?;
-        println!("SAVE  {title} -> {}", code_path.display());
-        fetched
-    };
-
-    if md_exists {
+    if md_path.exists() {
         println!(
             "SKIP  {title} ({}) — {} already exists.",
             sub.title_slug,
             md_path.display()
         );
-        return Ok(true);
+        return Ok(false);
     }
 
     if *nvidia_failures >= MAX_CONSECUTIVE_NVIDIA_FAILURES {
@@ -998,6 +952,14 @@ fn process_submission(
             "Skipping NVIDIA explanation for {title} after {MAX_CONSECUTIVE_NVIDIA_FAILURES} consecutive failures."
         ));
     }
+
+    let submission_id: i64 = sub.id.parse().map_err(|e| {
+        format!(
+            "Invalid numeric submission ID '{}' for {}: {e}",
+            sub.id, sub.title_slug
+        )
+    })?;
+    let code = fetch_submission_code(agent, config, submission_id)?;
 
     let sections = split_question_sections(
         question.content.as_deref(),
