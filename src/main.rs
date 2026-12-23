@@ -10,7 +10,8 @@ use std::time::Duration;
 const LEETCODE_GRAPHQL_URL: &str = "https://leetcode.com/graphql";
 const NVIDIA_CHAT_URL: &str = "https://integrate.api.nvidia.com/v1/chat/completions";
 const DEFAULT_NVIDIA_MODEL: &str = "nvidia/nemotron-3.5-lightning-30b-a3b";
-const MAX_CONSECUTIVE_NVIDIA_FAILURES: usize = 3;
+const MAX_CONSECUTIVE_NVIDIA_FAILURES: usize = 5;
+const NVIDIA_MAX_TOKENS: u32 = 8192;
 const RECENT_SUBMISSIONS_LIMIT: i32 = 20;
 const SOLUTIONS_DIR: &str = "solutions";
 const DEFAULT_TOPIC: &str = "Uncategorized";
@@ -134,6 +135,18 @@ struct ChatRequest<'a> {
     messages: [ChatMessage<'a>; 2],
     max_tokens: u32,
     temperature: f32,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    chat_template_kwargs: Option<ChatTemplateKwargs>,
+}
+
+#[derive(Serialize)]
+struct ChatTemplateKwargs {
+    enable_thinking: bool,
+}
+
+enum NvidiaError {
+    UnsupportedTemplateKwargs(u16, String),
+    Fatal(String),
 }
 
 #[derive(Serialize)]
@@ -708,6 +721,58 @@ fn split_question_sections(
     }
 }
 
+fn send_nvidia_chat(
+    agent: &ureq::Agent,
+    config: &Config,
+    payload: &ChatRequest<'_>,
+) -> Result<(u16, String), NvidiaError> {
+    let response = agent
+        .post(NVIDIA_CHAT_URL)
+        .set(
+            "Authorization",
+            &format!("Bearer {}", config.nvidia_api_key),
+        )
+        .set("Content-Type", "application/json")
+        .send_json(payload);
+
+    match response {
+        Ok(resp) => {
+            let status = resp.status();
+            let text = resp.into_string().map_err(|e| {
+                let msg = format!("Failed reading NVIDIA API HTTP {status} response body: {e}");
+                eprintln!("{msg}");
+                NvidiaError::Fatal(msg)
+            })?;
+            Ok((status, text))
+        }
+        Err(ureq::Error::Status(code, resp)) => {
+            let detail = resp.into_string().unwrap_or_default();
+            if payload.chat_template_kwargs.is_some() && (code == 400 || code == 422) {
+                return Err(NvidiaError::UnsupportedTemplateKwargs(code, detail));
+            }
+            let hint = match code {
+                401 => " (NVIDIA_API_KEY is invalid or expired)",
+                403 => " (permission denied for this NVIDIA_API_KEY or model)",
+                404 => " (model or endpoint not found — check NVIDIA_MODEL)",
+                429 => " (NVIDIA API rate limit reached)",
+                _ => "",
+            };
+            let msg = format!(
+                "NVIDIA API HTTP {code}{hint} using model '{}': {}",
+                config.nvidia_model,
+                truncate(&detail, 2000)
+            );
+            eprintln!("{msg}");
+            Err(NvidiaError::Fatal(msg))
+        }
+        Err(ureq::Error::Transport(err)) => {
+            let msg = format!("Network error calling NVIDIA API: {err}");
+            eprintln!("{msg}");
+            Err(NvidiaError::Fatal(msg))
+        }
+    }
+}
+
 fn generate_story_explanation(
     agent: &ureq::Agent,
     config: &Config,
@@ -723,96 +788,88 @@ fn generate_story_explanation(
          Accepted Solution Code:\n```{lang}\n{code}\n```"
     );
 
-    let payload = ChatRequest {
-        model: &config.nvidia_model,
-        messages: [
-            ChatMessage {
-                role: "system",
-                content: WAGURI_SYSTEM_PROMPT,
-            },
-            ChatMessage {
-                role: "user",
-                content: &prompt,
-            },
-        ],
-        max_tokens: 4096,
-        temperature: 0.5,
-    };
+    let mut use_template_kwargs = true;
+    let mut last_empty_msg = String::new();
 
-    let response = agent
-        .post(NVIDIA_CHAT_URL)
-        .set(
-            "Authorization",
-            &format!("Bearer {}", config.nvidia_api_key),
-        )
-        .set("Content-Type", "application/json")
-        .send_json(&payload);
-
-    let (status_code, body) = match response {
-        Ok(resp) => {
-            let status = resp.status();
-            let text = resp.into_string().map_err(|e| {
-                let msg = format!("Failed reading NVIDIA API HTTP {status} response body: {e}");
-                eprintln!("{msg}");
-                msg
-            })?;
-            (status, text)
-        }
-        Err(ureq::Error::Status(code, resp)) => {
-            let detail = resp.into_string().unwrap_or_default();
-            let hint = match code {
-                401 => " (NVIDIA_API_KEY is invalid or expired)",
-                403 => " (permission denied for this NVIDIA_API_KEY or model)",
-                404 => " (model or endpoint not found — check NVIDIA_MODEL)",
-                429 => " (NVIDIA API rate limit reached)",
-                _ => "",
+    for empty_attempt in 0..=1 {
+        let (status_code, body) = loop {
+            let payload = ChatRequest {
+                model: &config.nvidia_model,
+                messages: [
+                    ChatMessage {
+                        role: "system",
+                        content: WAGURI_SYSTEM_PROMPT,
+                    },
+                    ChatMessage {
+                        role: "user",
+                        content: &prompt,
+                    },
+                ],
+                max_tokens: NVIDIA_MAX_TOKENS,
+                temperature: 0.5,
+                chat_template_kwargs: if use_template_kwargs {
+                    Some(ChatTemplateKwargs {
+                        enable_thinking: false,
+                    })
+                } else {
+                    None
+                },
             };
-            let msg = format!(
-                "NVIDIA API HTTP {code}{hint} using model '{}': {}",
-                config.nvidia_model,
-                truncate(&detail, 2000)
-            );
-            eprintln!("{msg}");
-            return Err(msg);
-        }
-        Err(ureq::Error::Transport(err)) => {
-            let msg = format!("Network error calling NVIDIA API: {err}");
-            eprintln!("{msg}");
-            return Err(msg);
-        }
-    };
 
-    let parsed: ChatResponse = serde_json::from_str(&body).map_err(|e| {
-        let msg = format!(
-            "Failed parsing NVIDIA API JSON (HTTP {status_code}): {e} (body: {})",
-            truncate(&body, 2000)
-        );
-        eprintln!("{msg}");
-        msg
-    })?;
-
-    parsed
-        .choices
-        .and_then(|mut c| {
-            if c.is_empty() {
-                None
-            } else {
-                Some(c.remove(0))
+            match send_nvidia_chat(agent, config, &payload) {
+                Ok(ok) => break ok,
+                Err(NvidiaError::UnsupportedTemplateKwargs(code, detail)) => {
+                    eprintln!(
+                        "NVIDIA API HTTP {code} rejected chat_template_kwargs for model '{}'; retrying once without it: {}",
+                        config.nvidia_model,
+                        truncate(&detail, 500)
+                    );
+                    use_template_kwargs = false;
+                }
+                Err(NvidiaError::Fatal(msg)) => return Err(msg),
             }
-        })
-        .and_then(|c| c.message)
-        .and_then(|m| m.content)
-        .map(|s| s.trim().to_string())
-        .filter(|s| !s.is_empty())
-        .ok_or_else(|| {
+        };
+
+        let parsed: ChatResponse = serde_json::from_str(&body).map_err(|e| {
             let msg = format!(
-                "NVIDIA API returned empty content (HTTP {status_code}, model '{}'): {}",
-                config.nvidia_model,
+                "Failed parsing NVIDIA API JSON (HTTP {status_code}): {e} (body: {})",
                 truncate(&body, 2000)
             );
             eprintln!("{msg}");
             msg
-        })
+        })?;
+
+        let content = parsed
+            .choices
+            .and_then(|mut c| {
+                if c.is_empty() {
+                    None
+                } else {
+                    Some(c.remove(0))
+                }
+            })
+            .and_then(|c| c.message)
+            .and_then(|m| m.content)
+            .map(|s| s.trim().to_string())
+            .filter(|s| !s.is_empty());
+
+        if let Some(text) = content {
+            return Ok(text);
+        }
+
+        last_empty_msg = format!(
+            "NVIDIA API returned empty content (HTTP {status_code}, model '{}'): {}",
+            config.nvidia_model,
+            truncate(&body, 2000)
+        );
+
+        if empty_attempt == 0 {
+            eprintln!("{last_empty_msg} — retrying once...");
+        }
+    }
+
+    eprintln!("{last_empty_msg}");
+    Err(last_empty_msg)
 }
 
 fn format_markdown(
